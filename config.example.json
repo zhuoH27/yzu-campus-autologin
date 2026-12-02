@@ -1,0 +1,8 @@
+{
+  "portalUrl": "在此粘贴你的认证入口链接（如何获取见 README）",
+  "serviceName": "电信互联网服务",
+  "intervalMinutes": 30,
+  "autostart": true,
+  "credTarget": "CampusNetworkAutoLogin/YZU",
+  "taskName": "CampusNetAutoLogin"
+}
