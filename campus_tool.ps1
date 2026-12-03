@@ -1,6 +1,6 @@
 ﻿# =============================================================
 # campus_tool.ps1 —— 一键工具（由双击 .cmd 调用，也可命令行直接用）
-#   -Action setup         配置向导：认证入口链接 / 服务选项 / 间隔 / 学号密码
+#   -Action setup         配置向导：认证入口链接 / 服务选项（按键选择）/ 间隔 / 学号密码
 #   -Action run           一键运行：缺啥补啥 -> 立即登录一次 -> 确保计划任务已注册 -> 显示状态
 #   -Action toggle-run    运行开关：整套后台自动登录的启用/暂停（含查看状态）
 #   -Action toggle-autostart  开机自启开关：登录 Windows 后是否立即自动登录一次
@@ -73,6 +73,48 @@ function Read-DefaultValue([string]$prompt, [string]$current) {
     return (Read-Host $prompt)
 }
 
+# 运营商服务预设：配置向导【2/4】按键选择用，免手动输入（预设外的服务名可直接改 config.json）
+$script:ServicePresets = @('学校互联网服务', '联通互联网服务', '移动互联网服务', '电信互联网服务', '校内免费服务')
+
+function Select-ServiceName([string]$current) {
+    $presets = $script:ServicePresets
+    $n = $presets.Count
+    for ($i = 0; $i -lt $n; $i++) {
+        $mark = if ($presets[$i] -eq $current) { '（当前）' } else { '' }
+        Write-Host ('  [{0}] {1}{2}' -f ($i + 1), $presets[$i], $mark)
+    }
+    if ($current -and $presets -notcontains $current) {
+        Write-Host ('  （当前值不在预设中：{0}，回车保持）' -f $current)
+    }
+    $ask = '请选择 1-{0}（回车保持：{1}）' -f $n, $(if ($current) { $current } else { '未设置' })
+    $pick = $null
+    if ([Console]::IsInputRedirected) {
+        # 管道/自动化输入：退回行输入
+        $pick = "$(Read-Host $ask)".Trim()
+        if (-not $pick) { return $current }
+    } else {
+        Write-Host $ask
+        while ($null -eq $pick) {
+            $k = $null
+            try { $k = [Console]::ReadKey($true) } catch {
+                # 无控制台可读键的环境：退回行输入
+                $pick = "$(Read-Host $ask)".Trim()
+                if (-not $pick) { return $current }
+                break
+            }
+            if ($k.Key -eq 'Enter') { return $current }
+            if ("$($k.KeyChar)" -match '^[1-9]$') { $pick = "$($k.KeyChar)" }   # 其余按键忽略，菜单保持可见
+        }
+    }
+    $idx = 0
+    if ([int]::TryParse($pick, [ref]$idx) -and $idx -ge 1 -and $idx -le $n) {
+        Write-Host ('已选：{0}' -f $presets[$idx - 1])
+        return $presets[$idx - 1]
+    }
+    Write-Host ('  输入无效，保持 {0}' -f $current)
+    return $current
+}
+
 function Invoke-Setup {
     $cfg = Get-CampusConfig
     Write-Host '======== 配置向导 ========'
@@ -80,8 +122,8 @@ function Invoke-Setup {
     Write-Host '        （形如 https://sso.yzu.edu.cn/login?service=... ，每个链接含本人网络参数，别发给他人）'
     $cfg.portalUrl = (Read-DefaultValue '粘贴认证入口链接' $cfg.portalUrl).Trim()
     Write-Host ''
-    Write-Host '【2/4】校园网服务选项（如 电信互联网服务；不确定可先回车，稍后双击 查询服务选项.cmd）'
-    $cfg.serviceName = (Read-DefaultValue '服务选项名' $cfg.serviceName).Trim()
+    Write-Host '【2/4】校园网服务选项（按键选择，无需手动输入）'
+    $cfg.serviceName = Select-ServiceName $cfg.serviceName
     Write-Host ''
     Write-Host '【3/4】自动登录间隔（分钟，1-1440）'
     $ivRaw = (Read-DefaultValue '间隔分钟数' "$($cfg.intervalMinutes)").Trim()
