@@ -6,7 +6,10 @@
 # 凭据来源：Windows 凭据管理器（目标名见 config.json 的 credTarget），
 #          由 setup_credential.ps1 一次性写入；本脚本与日志不包含明文密码。
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File campus_login.ps1 [-Mode login|services]
-# 退出码：0 成功；1 失败；2 凭据/配置缺失；3 node 不可用
+# 退出码：0 成功；1 失败（可重试）；2 凭据/配置缺失；3 node 不可用；
+#        4 凭据被拒绝（账号/密码错误、验证码、锁定，已计入登录护栏）；5 护栏暂停（本次未执行）
+# 登录护栏（仅 -Mode login）：凭据被拒绝连续 3 次自动暂停自动登录（防反复尝试触发账号风控），
+# 重新保存凭据（设置.cmd / setup_credential.ps1）或登录成功后自动恢复。
 # =============================================================
 param(
     [ValidateSet('login', 'services')]
@@ -33,6 +36,16 @@ $cfg = Get-CampusConfig
 if (-not (Test-CampusConfig $cfg)) {
     Write-Log '!!! 未配置认证入口链接（config.json 的 portalUrl），请双击 一键运行.cmd 进入引导'
     exit 2
+}
+
+# ---------- 登录护栏（仅 login 模式）：连续凭据被拒绝后暂停，避免反复尝试触发账号风控 ----------
+if ($Mode -eq 'login') {
+    $guard = Get-LoginGuard
+    if ($guard.paused) {
+        Write-Log ("【护栏暂停】连续 {0} 次凭据被拒绝，已暂停自动登录（不再自动尝试，保护账号）。" -f $guard.failures)
+        Write-Log '【补救】双击 设置.cmd 重新输入正确的学号/密码，保存后自动恢复；若账号已锁定，请先按学校流程解锁后再设置。'
+        exit 5
+    }
 }
 
 # ---------- 定位 node 与执行脚本 ----------
@@ -119,6 +132,24 @@ try {
 
     if ($exitCode -eq 0) {
         Write-Log "=== 校园网认证完成 ==="
+        if ($Mode -eq 'login') { Reset-LoginGuard }   # 登录成功清空护栏计数
+    } elseif ($exitCode -eq 4 -and $Mode -eq 'login') {
+        # 凭据被拒绝（密码错误/验证码/锁定）：计入护栏，连续达上限即暂停自动登录
+        $guard = Get-LoginGuard
+        $guard.failures = [int]$guard.failures + 1
+        $guard.lastAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        $guard.lastError = '凭据被拒绝（账号或密码错误/验证码/锁定）'
+        if ([int]$guard.failures -ge [int]$script:LoginGuardMax) {
+            $guard.paused = $true
+            $guard.reason = ('连续 {0} 次账号/密码被拒绝' -f $guard.failures)
+        }
+        Save-LoginGuard $guard
+        if ($guard.paused) {
+            Write-Log ("!!! 【护栏触发】连续 {0} 次凭据被拒绝，已暂停自动登录（不再自动尝试，保护账号）。" -f $guard.failures)
+            Write-Log '!!! 【补救】双击 设置.cmd 重新输入正确的学号/密码，保存后自动恢复；若账号已锁定，请先按学校流程解锁。'
+        } else {
+            Write-Log ("!!! 凭据被拒绝（账号或密码错误/验证码/锁定），累计 {0}/{1} 次；连续 {1} 次将自动暂停自动登录" -f $guard.failures, $script:LoginGuardMax)
+        }
     } else {
         Write-Log ("!!! 认证失败（node 退出码 {0}）" -f $exitCode)
     }

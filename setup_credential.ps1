@@ -36,42 +36,9 @@ if ($env:CAMPUS_SETUP_PW) {
 }
 if (-not $Username -or -not $password) { Write-Host '用户名或密码为空，未写入。'; exit 1 }
 
-$sig = @'
-using System;
-using System.Runtime.InteropServices;
-public class CredWriteNative {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct CREDENTIAL {
-        public int Flags; public int Type; public string TargetName; public string Comment;
-        public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob;
-        public int Persist; public int AttributeCount; public IntPtr Attributes;
-        public string TargetAlias; public string UserName;
-    }
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CredWrite(CREDENTIAL userCredential, int flags);
-}
-'@
-Add-Type -TypeDefinition $sig | Out-Null
-
-$blob = [Text.Encoding]::Unicode.GetBytes($password)
-$blobPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal($blob.Length)
-[Runtime.InteropServices.Marshal]::Copy($blob, 0, $blobPtr, $blob.Length)
-try {
-    $cred = New-Object CredWriteNative+CREDENTIAL
-    $cred.Type = 1              # CRED_TYPE_GENERIC
-    $cred.TargetName = $CredTarget
-    $cred.UserName = $Username
-    $cred.CredentialBlob = $blobPtr
-    $cred.CredentialBlobSize = $blob.Length
-    $cred.Persist = 2           # CRED_PERSIST_LOCAL_MACHINE（本机当前用户）
-    if (-not [CredWriteNative]::CredWrite($cred, 0)) {
-        $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        throw "CredWrite 失败，Win32 错误码 $err"
-    }
-} finally {
-    [Runtime.InteropServices.Marshal]::FreeHGlobal($blobPtr)
-    $password = $null
-}
+Set-StoredCredential -target $CredTarget -username $Username -password $password
+$password = $null
+Reset-LoginGuard   # 新凭据保存成功：清空登录护栏（密码纠错后自动恢复自动登录）
 
 Write-Host "已写入 Windows 凭据管理器：目标=$CredTarget 用户=$Username"
 Write-Host '提示：密码仅保存在系统凭据库（按你的 Windows 账户加密），未写入任何项目文件。'

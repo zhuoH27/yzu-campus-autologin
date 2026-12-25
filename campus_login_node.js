@@ -7,7 +7,7 @@
 // 为什么 HTTP 走 Node：sso.yzu.edu.cn 的 CAS POST 对 TLS 客户端栈敏感，实测
 // 仅 Node(OpenSSL) 能拿到 302，Schannel(.NET/curl)/Python 均被重渲染登录页(200)，
 // 请求字节完全一致也一样（已用多组对照实验核实）。
-// 退出码：0 = 成功；1 = 失败；2 = 参数/凭据缺失
+// 退出码：0 = 成功；1 = 失败（可重试）；2 = 参数/凭据缺失；4 = 凭据被拒绝（账号/密码错误、验证码、锁定）
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
@@ -308,6 +308,12 @@ async function attempt() {
       if (i < 2) await new Promise((s) => setTimeout(s, 3000));
     }
   }
+  const rejected = !!(lastErr && lastErr.retryable === false);
   console.log('=== 认证失败：' + safeMsg(lastErr ? lastErr.message : '未知错误', 120) + ' ===');
+  if (rejected) {
+    // 凭据/验证码/锁定类拒绝：重试无意义，用独立退出码告知调用方计入护栏
+    console.log('=== 凭据被拒绝（账号或密码错误 / 验证码 / 锁定），请更新密码后再试 ===');
+    process.exit(4);
+  }
   process.exit(1);
 })();
